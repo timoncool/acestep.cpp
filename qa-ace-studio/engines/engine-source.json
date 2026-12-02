@@ -1,0 +1,14 @@
+{
+  "id": "acestep-cpp",
+  "repository": "https://github.com/timoncool/acestep.cpp.git",
+  "branch": "studio",
+  "upstream": "https://github.com/ServeurpersoCom/acestep.cpp.git",
+  "commit": "5a4759d24d30c6172e19233b5a6c120acae4f6b8",
+  "license": "MIT",
+  "server": "ace-server",
+  "port": 8089,
+  "tools": [],
+  "worktree": "ace-engine",
+  "macos_build": "scripts/build-engine-runtime.sh",
+  "linux_build": "scripts/build-engine-runtime-linux.sh"
+}

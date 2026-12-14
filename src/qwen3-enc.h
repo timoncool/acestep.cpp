@@ -230,6 +230,10 @@ static struct ggml_tensor * qwen3_build_self_attn(struct ggml_context * ctx,
     return qwen3_linear(ctx, ly->o_proj, attn);
 }
 
+// power of two that keeps the input of the down projection inside the F16 range,
+// for backends that convert src1 to F16 (the SwiGLU output of the 1.7B LM reaches ~78k)
+static const float QWEN3_DOWN_SCALE = 32.0f;
+
 // MLP: SwiGLU (fused gate+up or separate)
 static struct ggml_tensor * qwen3_build_mlp(struct ggml_context * ctx,
                                             Qwen3Layer *          ly,
@@ -245,7 +249,9 @@ static struct ggml_tensor * qwen3_build_mlp(struct ggml_context * ctx,
         struct ggml_tensor * up   = qwen3_linear_lora(ctx, ly->up_proj, qwen3_lora_slot(ly->lora, QW_LORA_UP), x);
         ff                        = ggml_swiglu_split(ctx, gate, up);
     }
-    return qwen3_linear_lora(ctx, ly->down_proj, qwen3_lora_slot(ly->lora, QW_LORA_DOWN), ff);
+    struct ggml_tensor * out = qwen3_linear_lora(ctx, ly->down_proj, qwen3_lora_slot(ly->lora, QW_LORA_DOWN),
+                                                  ggml_scale(ctx, ff, 1.0f / QWEN3_DOWN_SCALE));
+    return ggml_scale(ctx, out, QWEN3_DOWN_SCALE);
 }
 
 // Single layer: input [H, S] -> output [H, S]
@@ -459,21 +465,21 @@ static void qwen3_forward(Qwen3GGML * m, const int * token_ids, int S, float * o
     }
 
     if (c.is_causal) {
-        std::vector<uint16_t> mask_data(S * S);
+        std::vector<uint16_t> mask_data((size_t) S * S);
         for (int i = 0; i < S; i++) {
             for (int j = 0; j < S; j++) {
-                float v              = (j <= i) ? 0.0f : -INFINITY;
-                mask_data[i * S + j] = ggml_fp32_to_fp16(v);
+                float v                       = (j <= i) ? 0.0f : -INFINITY;
+                mask_data[(size_t) i * S + j] = ggml_fp32_to_fp16(v);
             }
         }
-        ggml_backend_tensor_set(mask, mask_data.data(), 0, S * S * sizeof(uint16_t));
+        ggml_backend_tensor_set(mask, mask_data.data(), 0, (size_t) S * S * sizeof(uint16_t));
     }
 
     // Compute
     ggml_backend_sched_graph_compute(m->sched, gf);
 
     // Read output [H, S]
-    ggml_backend_tensor_get(out, output, 0, H * S * sizeof(float));
+    ggml_backend_tensor_get(out, output, 0, (size_t) H * S * sizeof(float));
 
     ggml_backend_sched_reset(m->sched);
     ggml_free(ctx);
